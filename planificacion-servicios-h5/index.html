@@ -368,6 +368,7 @@ table.data tr.click:hover td{background:var(--surface-3)}
 .nvfil select{flex:1 1 160px}
 .cm-mot{display:flex;gap:8px;flex-wrap:wrap}
 .cm-mot select{flex:1 1 200px}
+.supchk{display:flex;flex-direction:column;gap:4px;border:1px solid var(--line-strong);border-radius:6px;padding:8px 10px;max-height:150px;overflow-y:auto;background:var(--surface)}
 .toasts{position:fixed;bottom:calc(18px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);z-index:300;display:flex;flex-direction:column;gap:8px;align-items:center}
 .toast{background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:99px;font-size:13.5px;box-shadow:var(--shadow-lg)}
 .banner{margin:0 -16px;padding:9px 20px;font-size:13.5px;background:var(--warn-soft);color:var(--warn-ink);text-align:center}
@@ -696,6 +697,8 @@ function turnCov(sv,t){
   var req=+t.requerida||0;
   return {cub:cub,req:req,aus:aus,list:list,falta:Math.max(0,req-cub)};
 }
+function supsOf(s){var out=[];[s.supervisorId].concat(Array.isArray(s.supervisorIds)?s.supervisorIds:[],[s.coSupervisorId]).forEach(function(id){if(id&&S.personas[id]&&out.indexOf(id)<0)out.push(id)});return out}
+function otherSups(s,exceptId){return supsOf(s).filter(function(id){return id!==exceptId})}
 function svcCov(sv){var c=0,r=0,f=0,aus=0,n=0;(sv.turnos||[]).forEach(function(t){var x=turnCov(sv,t);c+=x.cub;r+=x.req;f+=x.falta;aus+=x.aus});n=asigOf(sv.id).length;return {cub:c,req:r,falta:f,aus:aus,n:n}}
 function covCls(c,r){if(!r)return c?"ok":"na";if(c>=r)return "ok";if(c>=r*0.8)return "warn";return "bad"}
 function turnName(sv,tid){if(tid==="GEN")return "General";var t=(sv&&sv.turnos||[]).find(function(x){return x.id===tid});return t?t.nombre:tid}
@@ -773,7 +776,7 @@ function renderSvc(){
   var list=svcList(inact);
   var groups={};var order=[];
   list.forEach(function(s){
-    if(fs&&s.supervisorId!==fs&&s.coSupervisorId!==fs)return;
+    if(fs&&supsOf(s).indexOf(fs)<0)return;
     var cov=svcCov(s);if(gap&&!cov.falta)return;
     if(q){var hit=norm(s.nombre).indexOf(q)>=0||asigOf(s.id).some(function(a){return norm(pName(a.personaId)).indexOf(q)>=0});if(!hit)return}
     var k=S.personas[s.supervisorId]?s.supervisorId:"_";if(!groups[k]){groups[k]=[];order.push(k)}groups[k].push(s);
@@ -788,7 +791,7 @@ function renderSvc(){
 function svcCard(s,q){
   var cov=svcCov(s);var nc=comentsFor("svc:"+s.id).filter(function(c){return !c.resuelto}).length;
   var gen=sortA(asigOf(s.id,"GEN"));
-  var co=s.coSupervisorId&&S.personas[s.coSupervisorId]?'<span class="co">Co-supervisa: '+esc(S.personas[s.coSupervisorId].nombre)+'</span>':"";
+  var oth=otherSups(s,s.supervisorId);var co=oth.length?'<span class="co">También supervisa'+(oth.length>1?"n":"")+': '+oth.map(function(id){return esc(pName(id))}).join(", ")+'</span>':"";
   var body=(gen.length?'<div class="trow"><div class="trow-h"><b>Servicio</b></div><div class="ppl">'+gen.map(function(a){return chipP(a,q)}).join("")+'</div></div>':"")+
   (s.turnos||[]).map(function(t){var c=turnCov(s,t);var al=sortA(c.list);
     return '<div class="trow"><div class="trow-h"><b>'+esc(t.nombre)+'</b><span>'+esc([t.horario,t.dias].filter(Boolean).join(" · "))+'</span><span class="sp"></span><span class="cov '+covCls(c.cub,c.req)+'" title="Cubiertos / requeridos">'+c.cub+'/'+c.req+'</span></div>'+
@@ -801,12 +804,12 @@ function membrete(sub){var c=S.cfg;return '<div class="memb"><div class="lg"><im
 function renderOrg(){
   var ppl=$("org-ppl").checked;var ger=gerentes();var sups=supervisores();var svcs=svcList(false);
   var top=ger.length?ger.map(function(g){return '<div class="onode top" data-per="'+g.id+'"><div class="rl">Gerencia de Operaciones</div><div class="nm">'+esc(g.nombre)+'</div><div class="mt">'+svcs.length+' servicios · '+sups.length+' supervisores</div></div>'}).join(""):'<div class="onode top"><div class="rl">Gerencia de Operaciones</div><div class="nm">Sin asignar</div></div>';
-  var orphan=svcs.filter(function(s){return !S.personas[s.supervisorId]||S.personas[s.supervisorId].rol!=="supervisor"});
+  var orphan=svcs.filter(function(s){return !supsOf(s).some(function(id){return S.personas[id].rol==="supervisor"})});
   var branches=sups.map(function(sp){
-    var own=svcs.filter(function(s){return s.supervisorId===sp.id});var co=svcs.filter(function(s){return s.coSupervisorId===sp.id});
+    var own=svcs.filter(function(s){return supsOf(s).indexOf(sp.id)>=0});var co=own.filter(function(s){return supsOf(s).length>1});
     var tot=0;own.forEach(function(s){tot+=asigOf(s.id).length});
-    var node='<div class="onode sup" style="--sc:'+supColor(sp.id)+'" data-per="'+sp.id+'"><div class="rl">Supervisión</div><div class="nm">'+esc(sp.nombre)+'</div><div class="mt">'+own.length+' servicio'+(own.length===1?"":"s")+' · '+tot+' personas'+(sp.estado&&sp.estado!=="activo"?' · <b style="color:var(--bad)">'+ESTADOS[sp.estado].l+'</b>':"")+'</div>'+(co.length?'<div class="mt">Co-supervisa: '+co.map(function(s){return esc(s.nombre)}).join(", ")+'</div>':"")+'</div>';
-    return '<div class="br">'+node+(own.length?'<div class="svlist">'+own.map(function(s){return orgSvc(s,ppl)}).join("")+'</div>':"")+'</div>';
+    var node='<div class="onode sup" style="--sc:'+supColor(sp.id)+'" data-per="'+sp.id+'"><div class="rl">Supervisión</div><div class="nm">'+esc(sp.nombre)+'</div><div class="mt">'+own.length+' servicio'+(own.length===1?"":"s")+' · '+tot+' personas'+(sp.estado&&sp.estado!=="activo"?' · <b style="color:var(--bad)">'+ESTADOS[sp.estado].l+'</b>':"")+'</div>'+(co.length?'<div class="mt">'+co.length+' compartido'+(co.length===1?"":"s")+' con otros supervisores</div>':"")+'</div>';
+    return '<div class="br">'+node+(own.length?'<div class="svlist">'+own.map(function(s){return orgSvc(s,ppl,sp.id)}).join("")+'</div>':"")+'</div>';
   });
   if(orphan.length)branches.push('<div class="br"><div class="onode sup"><div class="rl">Supervisión</div><div class="nm">Sin supervisor</div></div><div class="svlist">'+orphan.map(function(s){return orgSvc(s,ppl)}).join("")+'</div></div>');
   var hoy=new Date();
@@ -814,8 +817,8 @@ function renderOrg(){
     '<div class="orgwrap"><div class="org"><div class="org-top">'+top+'</div><div class="org-br">'+branches.join("")+'</div></div></div>'+
     '<div class="olegend"><span><span class="cov ok">n/n</span> Cubiertos / requeridos por turno</span><span><span class="cov warn">·</span> Faltante leve</span><span><span class="cov bad">·</span> Faltante crítico</span><span><b>Negrita</b>: referente o líder</span><span style="text-decoration:line-through">Tachado</span>: ausente (ART, vacaciones, licencia)</div>';
 }
-function orgSvc(s,ppl){
-  var cov=svcCov(s);var co=s.coSupervisorId&&S.personas[s.coSupervisorId]?'<div class="co">Co-supervisa: '+esc(short(S.personas[s.coSupervisorId].nombre))+'</div>':"";
+function orgSvc(s,ppl,spId){
+  var cov=svcCov(s);var oth=otherSups(s,spId);var co=oth.length?'<div class="co"><span class="chip acc" style="font-size:10.5px;padding:0 7px">Compartido</span> con '+oth.map(function(id){return esc(short(pName(id)))}).join(", ")+'</div>':"";
   var ts=(s.turnos||[]).map(function(t){var c=turnCov(s,t);return '<span class="cov '+covCls(c.cub,c.req)+'" title="'+esc(t.nombre+" "+(t.horario||""))+'">'+esc(t.nombre)+' '+c.cub+'/'+c.req+'</span>'}).join("");
   var det="";
   if(ppl){
@@ -844,7 +847,7 @@ function renderPer(){
   $("per-tbl").innerHTML='<thead><tr><th>Nombre</th><th>Rol</th><th>Estado</th><th>Asignaciones</th><th>Notas</th></tr></thead><tbody>'+(list.length?list.map(function(p){
     var e=ESTADOS[p.estado||"activo"]||ESTADOS.activo;
     var as=asigOfP(p.id).map(function(a){var s=S.servicios[a.servicioId];return '<span class="chip line">'+esc(s?s.nombre:"?")+' · '+esc(turnName(s,a.turno))+(a.funcion!=="operario"?" · "+esc(FUNC[a.funcion]||""):"")+'</span>'}).join(" ");
-    if(p.rol==="supervisor"){var n=svcList(false).filter(function(s){return s.supervisorId===p.id}).length;as='<span class="small muted">Supervisa '+n+' servicio'+(n===1?"":"s")+'</span>'}
+    if(p.rol==="supervisor"){var n=svcList(false).filter(function(s){return supsOf(s).indexOf(p.id)>=0}).length;as='<span class="small muted">Supervisa '+n+' servicio'+(n===1?"":"s")+'</span>'}
     if(p.rol==="gerente")as='<span class="small muted">Gerencia de Operaciones</span>';
     return '<tr class="click" data-per="'+p.id+'"><td><b>'+hl(p.nombre,q)+'</b>'+(p.telefono?'<div class="small muted mono">'+esc(p.telefono)+'</div>':"")+'</td><td class="small">'+esc(ROLES[p.rol]||p.rol||"")+'</td><td><span class="chip '+e.c+'">'+e.l+'</span></td><td><div style="display:flex;flex-wrap:wrap;gap:4px">'+(as||'<span class="chip warn">Sin asignar</span>')+'</div></td><td class="small muted">'+esc(p.notas||"")+'</td></tr>'}).join(""):'<tr><td colspan="5"><div class="empty">Nadie coincide con el filtro.</div></td></tr>')+'</tbody>';
 }
@@ -998,8 +1001,8 @@ function openSvc(sid){
   var cb=commentBlock(m,"svc:"+sid);m.body.appendChild(cb.el);
   m.live=function(){
     var s=S.servicios[sid];if(!s){m.close();return}
-    var sp=S.personas[s.supervisorId];var cov=svcCov(s);
-    setHead(m,s.nombre,"Supervisa: "+(sp?sp.nombre:"sin asignar")+(s.coSupervisorId&&S.personas[s.coSupervisorId]?" · Co-supervisa: "+S.personas[s.coSupervisorId].nombre:"")+" · Cobertura "+cov.cub+"/"+cov.req+(s.activo===false?" · INACTIVO":""));
+    var sl=supsOf(s);var cov=svcCov(s);
+    setHead(m,s.nombre,(sl.length>1?"Supervisan: ":"Supervisa: ")+(sl.length?sl.map(pName).join(", "):"sin asignar")+" · Cobertura "+cov.cub+"/"+cov.req+(s.activo===false?" · INACTIVO":""));
     var gen=sortA(asigOf(sid,"GEN"));
     var turns=[{id:"GEN",nombre:"General del servicio",horario:"",dias:"",requerida:0,_gen:true}].concat(s.turnos||[]);
     live.innerHTML=
@@ -1027,21 +1030,24 @@ function openSvc(sid){
   m.live();
 }
 function editSvc(sid){
-  var s=sid?S.servicios[sid]:{nombre:"",supervisorId:"",coSupervisorId:"",turnos:[{id:"TM",nombre:"TM",horario:"",dias:"L a V",requerida:1}],notas:"",direccion:"",contacto:"",activo:true};
+  var s=sid?S.servicios[sid]:{nombre:"",supervisorId:"",coSupervisorId:"",supervisorIds:[],turnos:[{id:"TM",nombre:"TM",horario:"",dias:"L a V",requerida:1}],notas:"",direccion:"",contacto:"",activo:true};
   var m=openModal({title:sid?"Editar servicio":"Nuevo servicio",foot:true});
   m.body.innerHTML='<div class="form"><div class="fld span2"><label for="es-n">Nombre del servicio / cliente</label><input type="text" id="es-n" value="'+esc(s.nombre)+'"></div>'+
    '<div class="fld"><label for="es-s">Supervisor/a</label><select id="es-s">'+optSup(s.supervisorId,true)+'</select></div>'+
-   '<div class="fld"><label for="es-c">Co-supervisor/a</label><select id="es-c">'+optSup(s.coSupervisorId,true)+'</select></div>'+
+   '<div class="fld"><label>Otros supervisores</label><div class="supchk" id="es-c">'+supervisores().map(function(p){return '<label class="chk"><input type="checkbox" value="'+p.id+'"'+(supsOf(s).indexOf(p.id)>0?" checked":"")+'> '+esc(p.nombre)+'</label>'}).join("")+'</div><span class="hint">Marcá a todos los que también supervisan este servicio. Aparece en el organigrama bajo cada uno.</span></div>'+
    '<div class="fld"><label for="es-d">Dirección</label><input type="text" id="es-d" value="'+esc(s.direccion||"")+'"></div>'+
    '<div class="fld"><label for="es-ct">Contacto en el cliente</label><input type="text" id="es-ct" value="'+esc(s.contacto||"")+'"></div>'+
    '<div class="fld"><label for="es-o">Orden en el tablero</label><input type="number" id="es-o" value="'+esc(s.orden||"")+'"></div>'+
    '<div class="fld"><label>&nbsp;</label><label class="chk"><input type="checkbox" id="es-a"'+(s.activo!==false?" checked":"")+'> Servicio activo</label></div>'+
    '<div class="fld span2"><label for="es-no">Notas del servicio</label><textarea id="es-no">'+esc(s.notas||"")+'</textarea></div></div>';
+  function syncCk(){var ps=$("es-s").value;$("es-c").querySelectorAll("input").forEach(function(x){var me=x.value===ps;x.disabled=me;if(me)x.checked=false;x.parentNode.hidden=me})}
+  $("es-s").addEventListener("change",syncCk);syncCk();
   m.foot.innerHTML=(sid?'<button class="btn danger" id="es-del">Eliminar servicio</button>':"")+'<div class="r"><button class="btn" id="es-x">Cancelar</button><button class="btn primary" id="es-ok">Guardar</button></div>';
   m.foot.querySelector("#es-x").onclick=m.close;
   m.foot.querySelector("#es-ok").onclick=async function(){
     var n=$("es-n").value.trim();if(!n){toast("Poné un nombre al servicio");return}
-    var d=Object.assign({},s,{nombre:n,supervisorId:$("es-s").value,coSupervisorId:$("es-c").value,direccion:$("es-d").value.trim(),contacto:$("es-ct").value.trim(),notas:$("es-no").value.trim(),activo:$("es-a").checked,orden:+$("es-o").value||(sid?s.orden:svcList(true).length+1)});
+    var ps=$("es-s").value;var others=Array.prototype.filter.call($("es-c").querySelectorAll("input:checked"),function(x){return x.value!==ps}).map(function(x){return x.value});var all=(ps?[ps]:[]).concat(others);
+    var d=Object.assign({},s,{nombre:n,supervisorId:ps||others[0]||"",supervisorIds:all,coSupervisorId:(ps?others[0]:others[1])||"",direccion:$("es-d").value.trim(),contacto:$("es-ct").value.trim(),notas:$("es-no").value.trim(),activo:$("es-a").checked,orden:+$("es-o").value||(sid?s.orden:svcList(true).length+1)});
     delete d.id;stamp(d);
     var ref=sid?S.db.doc("servicios/"+sid):S.db.collection("servicios").doc();
     var ok=await W(function(){return ref.set(d)},sid?"Servicio actualizado":"Servicio creado");
@@ -1135,7 +1141,7 @@ function openPersona(pid){
    (isNew?"":'<div><div class="sec-h"><h4>Asignaciones</h4><button class="btn xs" data-w id="ep-add">+ Asignar a un servicio</button></div><div class="rows" id="ep-as" style="margin-top:4px"></div></div>');
   var cb=null;if(!isNew){cb=commentBlock(m,"per:"+pid);m.body.appendChild(cb.el)}
   m.live=function(){if(isNew)return;if(!S.personas[pid]){m.close();return}
-    var as=asigOfP(pid);var box=$("ep-as");if(box)box.innerHTML=as.length?as.map(function(a){var s=S.servicios[a.servicioId];return '<div class="it clickable" style="cursor:pointer" data-asig="'+a.id+'"><div class="main"><div class="t">'+esc(s?s.nombre:"?")+' · '+esc(turnName(s,a.turno))+'</div><div class="m">'+esc([FUNC[a.funcion],a.horario,a.dias,a.sector,a.nota].filter(Boolean).join(" · "))+'</div></div><span class="small muted">Supervisa: '+esc(s&&S.personas[s.supervisorId]?short(S.personas[s.supervisorId].nombre):"—")+'</span></div>'}).join(""):(p.rol==="supervisor"?'<div class="small muted">Supervisa: '+svcList(false).filter(function(s){return s.supervisorId===pid}).map(function(s){return esc(s.nombre)}).join(", ")+'</div>':'<div class="small muted">No está asignada a ningún servicio.</div>');
+    var as=asigOfP(pid);var box=$("ep-as");if(box)box.innerHTML=as.length?as.map(function(a){var s=S.servicios[a.servicioId];return '<div class="it clickable" style="cursor:pointer" data-asig="'+a.id+'"><div class="main"><div class="t">'+esc(s?s.nombre:"?")+' · '+esc(turnName(s,a.turno))+'</div><div class="m">'+esc([FUNC[a.funcion],a.horario,a.dias,a.sector,a.nota].filter(Boolean).join(" · "))+'</div></div><span class="small muted">Supervisa: '+esc(s&&S.personas[s.supervisorId]?short(S.personas[s.supervisorId].nombre):"—")+'</span></div>'}).join(""):(p.rol==="supervisor"?'<div class="small muted">Supervisa: '+svcList(false).filter(function(s){return supsOf(s).indexOf(pid)>=0}).map(function(s){return esc(s.nombre)}).join(", ")+'</div>':'<div class="small muted">No está asignada a ningún servicio.</div>');
     if(cb)cb.draw()};
   if(!isNew){$("ep-as").addEventListener("click",function(e){var b=e.target.closest("[data-asig]");if(b)editAsig(b.dataset.asig)});
     $("ep-add").onclick=function(){var mm=openModal({title:"Asignar a un servicio",sub:p.nombre,foot:true});
@@ -1185,11 +1191,11 @@ async function download(name,title,rows){
   if(!S.dl){toast("La descarga no está disponible en esta vista");return}
   try{await S.dl.save({filename:name,data:new Blob([csv],{type:"text/csv;charset=utf-8"})})}catch(e){if(!e||e.code!=="declined")toast("No se pudo descargar el archivo")}
 }
-function expDot(){var rows=[["Supervisor","Servicio","Turno","Horario turno","Persona","Función","Estado","Horario particular","Días","Sector","Empresa","Nota"]];
-  svcList(false).forEach(function(s){var sp=pName(s.supervisorId);sortA(asigOf(s.id)).sort(function(a,b){return String(a.turno).localeCompare(String(b.turno))}).forEach(function(a){var t=(s.turnos||[]).find(function(x){return x.id===a.turno})||{};var p=S.personas[a.personaId]||{};rows.push([sp,s.nombre,turnName(s,a.turno),t.horario||"",p.nombre||"",FUNC[a.funcion]||"",(ESTADOS[p.estado||"activo"]||{}).l,a.horario,a.dias,a.sector,a.empresa,a.nota])})});
+function expDot(){var rows=[["Supervisor/es","Servicio","Turno","Horario turno","Persona","Función","Estado","Horario particular","Días","Sector","Empresa","Nota"]];
+  svcList(false).forEach(function(s){var sp=supsOf(s).map(pName).join(" / ");sortA(asigOf(s.id)).sort(function(a,b){return String(a.turno).localeCompare(String(b.turno))}).forEach(function(a){var t=(s.turnos||[]).find(function(x){return x.id===a.turno})||{};var p=S.personas[a.personaId]||{};rows.push([sp,s.nombre,turnName(s,a.turno),t.horario||"",p.nombre||"",FUNC[a.funcion]||"",(ESTADOS[p.estado||"activo"]||{}).l,a.horario,a.dias,a.sector,a.empresa,a.nota])})});
   download("PO112_dotacion_"+iso(new Date())+".csv","Dotación por servicio",rows)}
-function expOrg(){var rows=[["Gerencia","Supervisor","Co-supervisor","Servicio","Turno","Horario","Días","Requerida","Cubiertos","Ausentes","Referente"]];var g=gerentes().map(function(x){return x.nombre}).join(", ");
-  svcList(false).forEach(function(s){(s.turnos||[]).forEach(function(t){var c=turnCov(s,t);var ref=c.list.filter(function(a){return a.funcion==="referente"}).map(function(a){return pName(a.personaId)}).join(", ");rows.push([g,pName(s.supervisorId),s.coSupervisorId?pName(s.coSupervisorId):"",s.nombre,t.nombre,t.horario,t.dias,c.req,c.cub,c.aus,ref])})});
+function expOrg(){var rows=[["Gerencia","Supervisor principal","Otros supervisores","Servicio","Turno","Horario","Días","Requerida","Cubiertos","Ausentes","Referente"]];var g=gerentes().map(function(x){return x.nombre}).join(", ");
+  svcList(false).forEach(function(s){(s.turnos||[]).forEach(function(t){var c=turnCov(s,t);var ref=c.list.filter(function(a){return a.funcion==="referente"}).map(function(a){return pName(a.personaId)}).join(", ");rows.push([g,pName(s.supervisorId),otherSups(s,s.supervisorId).map(pName).join(" / "),s.nombre,t.nombre,t.horario,t.dias,c.req,c.cub,c.aus,ref])})});
   download("PO112_estructura_"+iso(new Date())+".csv","Estructura funcional",rows)}
 function expPer(){var rows=[["Nombre","Rol","Estado","Teléfono","Legajo","Asignaciones","Notas"]];vals(S.personas).sort(byName).forEach(function(p){rows.push([p.nombre,ROLES[p.rol]||p.rol,(ESTADOS[p.estado||"activo"]||{}).l,p.telefono,p.legajo,asigOfP(p.id).map(function(a){var s=S.servicios[a.servicioId];return (s?s.nombre:"?")+" "+turnName(s,a.turno)}).join(" | "),p.notas])});download("PO112_personal_"+iso(new Date())+".csv","Nómina de personal",rows)}
 function expAg(){var rows=[["Supervisor","Día","Desde","Hasta","Actividad"]];vals(S.agenda).sort(function(a,b){return a.dia-b.dia||a.desde-b.desde}).forEach(function(b){rows.push([pName(b.supervisorId),DIAS[b.dia],hLbl(+b.desde),hLbl(+b.hasta),b.texto])});download("PO112_agenda_supervision.csv","Agenda de supervisión",rows)}
